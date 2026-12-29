@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Listen & Compare</title>
+  <style>
+    :root {
+      --bg: #121212;
+      --card: #1e1e1e;
+      --text: #e0e0e0;
+      --muted: #9e9e9e;
+      --accent: #3b82f6;
+      --danger: #ef4444;
+      --success: #22c55e;
+      --border: #333;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+    .panel {
+      width: 100%;
+      max-width: 480px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.2rem;
+      font-weight: 600;
+      text-align: center;
+    }
+    .section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+    label {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    input[type="file"] {
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+    audio {
+      width: 100%;
+      height: 36px;
+    }
+    button {
+      padding: 12px 16px;
+      border: none;
+      border-radius: 8px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      color: white;
+      background: var(--accent);
+      transition: opacity 0.15s;
+    }
+    button:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+    button.recording {
+      background: var(--danger);
+    }
+    button.secondary {
+      background: #2c2c2c;
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    button.compare {
+      background: var(--success);
+      color: #052e16;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+    }
+    .row button { flex: 1; }
+    .status {
+      font-size: 0.85rem;
+      color: var(--muted);
+      text-align: center;
+      min-height: 1.2em;
+    }
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <h1>Listen &amp; Compare</h1>
+
+    <!-- 1. Audio modelo -->
+    <div class="section">
+      <label for="fileInput">1. Audio modelo (audio.mp3)</label>
+      <input type="file" id="fileInput" accept="audio/*" />
+      <audio id="modelAudio" controls></audio>
+      <button id="playModelBtn" class="secondary" disabled>Reproducir modelo</button>
+    </div>
+
+    <!-- 2. Grabación de voz -->
+    <div class="section">
+      <label>2. Tu voz</label>
+      <button id="recordBtn">Grabar mi voz</button>
+      <audio id="userAudio" controls></audio>
+    </div>
+
+    <!-- 3. Comparación en secuencia -->
+    <div class="section">
+      <label>3. Comparar en secuencia</label>
+      <div class="row">
+        <button id="compareModelFirstBtn" class="compare" disabled>Modelo → Tú</button>
+        <button id="compareUserFirstBtn" class="secondary" disabled>Tú → Modelo</button>
+      </div>
+    </div>
+
+    <div class="status" id="status">Carga un archivo MP3 o graba tu voz para empezar.</div>
+  </div>
+
+  <script>
+    const fileInput = document.getElementById('fileInput');
+    const modelAudio = document.getElementById('modelAudio');
+    const userAudio = document.getElementById('userAudio');
+    const playModelBtn = document.getElementById('playModelBtn');
+    const recordBtn = document.getElementById('recordBtn');
+    const compareModelFirstBtn = document.getElementById('compareModelFirstBtn');
+    const compareUserFirstBtn = document.getElementById('compareUserFirstBtn');
+    const statusEl = document.getElementById('status');
+
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let isRecording = false;
+    let modelLoaded = false;
+    let userRecorded = false;
+    let userAudioUrl = null;
+    let modelAudioUrl = null;
+
+    function updateButtons() {
+      playModelBtn.disabled = !modelLoaded;
+      const canCompare = modelLoaded && userRecorded;
+      compareModelFirstBtn.disabled = !canCompare;
+      compareUserFirstBtn.disabled = !canCompare;
+    }
+
+    function stopAll() {
+      modelAudio.pause();
+      modelAudio.currentTime = 0;
+      userAudio.pause();
+      userAudio.currentTime = 0;
+    }
+
+    // Cargar archivo local
+    fileInput.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      if (modelAudioUrl) URL.revokeObjectURL(modelAudioUrl);
+      modelAudioUrl = URL.createObjectURL(file);
+      modelAudio.src = modelAudioUrl;
+      modelLoaded = true;
+      statusEl.textContent = `Modelo cargado: ${file.name}`;
+      updateButtons();
+    });
+
+    playModelBtn.addEventListener('click', () => {
+      stopAll();
+      modelAudio.play();
+      statusEl.textContent = 'Reproduciendo modelo...';
+    });
+
+    // Grabar / detener micrófono
+    recordBtn.addEventListener('click', async () => {
+      if (!isRecording) {
+        try {
+          stopAll();
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          mediaRecorder = new MediaRecorder(stream);
+          audioChunks = [];
+
+          mediaRecorder.ondataavailable = (e) => {
+            if (e.data.size > 0) audioChunks.push(e.data);
+          };
+
+          mediaRecorder.onstop = () => {
+            const blob = new Blob(audioChunks, { type: 'audio/webm' });
+            if (userAudioUrl) URL.revokeObjectURL(userAudioUrl);
+            userAudioUrl = URL.createObjectURL(blob);
+            userAudio.src = userAudioUrl;
+            userRecorded = true;
+            stream.getTracks().forEach(t => t.stop());
+            statusEl.textContent = 'Grabación lista. Ya puedes comparar.';
+            updateButtons();
+          };
+
+          mediaRecorder.start();
+          isRecording = true;
+          recordBtn.textContent = 'Detener grabación';
+          recordBtn.classList.add('recording');
+          statusEl.textContent = 'Grabando...';
+        } catch (err) {
+          statusEl.textContent = 'No se pudo acceder al micrófono.';
+          console.error(err);
+        }
+      } else {
+        mediaRecorder.stop();
+        isRecording = false;
+        recordBtn.textContent = 'Grabar mi voz';
+        recordBtn.classList.remove('recording');
+      }
+    });
+
+    // Reproducir uno y al terminar disparar el otro (con 300ms de pausa)
+    function playSequence(firstAudio, secondAudio, labelFirst, labelSecond) {
+      stopAll();
+      statusEl.textContent = `Reproduciendo: ${labelFirst}...`;
+      firstAudio.onended = () => {
+        firstAudio.onended = null;
+        setTimeout(() => {
+          statusEl.textContent = `Reproduciendo: ${labelSecond}...`;
+          secondAudio.play();
+          secondAudio.onended = () => {
+            secondAudio.onended = null;
+            statusEl.textContent = 'Comparación terminada.';
+          };
+        }, 300);
+      };
+      firstAudio.play();
+    }
+
+    compareModelFirstBtn.addEventListener('click', () => {
+      playSequence(modelAudio, userAudio, 'Modelo', 'Tu voz');
+    });
+
+    compareUserFirstBtn.addEventListener('click', () => {
+      playSequence(userAudio, modelAudio, 'Tu voz', 'Modelo');
+    });
+  </script>
+</body>
+</html>
